@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>미로찾기 게임</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    font-family: "Segoe UI", "맑은 고딕", sans-serif;
+    background: #1a1a2e;
+    color: #eee;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  h1 { margin: 0; font-size: 26px; letter-spacing: 1px; }
+  .info { font-size: 15px; color: #9aa5c4; }
+  .stats { display: flex; gap: 20px; font-size: 16px; }
+  .stats b { color: #ffd166; }
+  canvas {
+    background: #16213e;
+    border-radius: 8px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.5);
+    touch-action: none;
+  }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button {
+    background: #0f3460;
+    color: #eee;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 6px;
+    font-size: 15px;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  button:hover { background: #1b4b8a; }
+  select {
+    background: #0f3460;
+    color: #eee;
+    border: none;
+    padding: 10px;
+    border-radius: 6px;
+    font-size: 15px;
+  }
+  .win {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,.7);
+  }
+  .win.show { display: flex; }
+  .win-box {
+    background: #16213e;
+    padding: 36px 48px;
+    border-radius: 12px;
+    text-align: center;
+  }
+  .win-box h2 { margin: 0 0 10px; color: #06d6a0; }
+  .hint { font-size: 13px; color: #6b7394; }
+</style>
+</head>
+<body>
+  <h1>🌀 미로찾기</h1>
+  <div class="info">방향키(또는 WASD)로 🔵을 움직여 🏁 출구로 가세요</div>
+  <div class="stats">
+    <span>이동: <b id="moves">0</b></span>
+    <span>시간: <b id="time">0</b>초</span>
+  </div>
+  <canvas id="maze"></canvas>
+  <div class="controls">
+    <select id="size">
+      <option value="11">쉬움 (11×11)</option>
+      <option value="17" selected>보통 (17×17)</option>
+      <option value="25">어려움 (25×25)</option>
+      <option value="35">악몽 (35×35)</option>
+    </select>
+    <button id="newGame">새 미로</button>
+  </div>
+  <div class="hint">📱 모바일: 화면을 스와이프해서 이동</div>
+
+  <div class="win" id="winOverlay">
+    <div class="win-box">
+      <h2>🎉 탈출 성공!</h2>
+      <p id="winText"></p>
+      <button id="winBtn">다시 하기</button>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('maze');
+const ctx = canvas.getContext('2d');
+const movesEl = document.getElementById('moves');
+const timeEl = document.getElementById('time');
+const sizeSel = document.getElementById('size');
+
+let cols, rows, cell, grid, player, goal, moves, startTime, timer, won;
+
+// 미로 생성 (재귀적 백트래킹)
+function generateMaze(c, r) {
+  // 각 셀은 벽 정보를 가짐: [위, 오른쪽, 아래, 왼쪽]
+  const g = [];
+  for (let y = 0; y < r; y++) {
+    g.push([]);
+    for (let x = 0; x < c; x++) {
+      g[y].push({ walls: [true, true, true, true], visited: false });
+    }
+  }
+  const stack = [];
+  let cx = 0, cy = 0;
+  g[0][0].visited = true;
+  const dirs = [[0,-1,0,2],[1,0,1,3],[0,1,2,0],[-1,0,3,1]]; // dx,dy,wall,opposite
+  let visitedCount = 1;
+  const total = c * r;
+
+  while (visitedCount < total) {
+    const neighbors = [];
+    for (const [dx, dy, w, ow] of dirs) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx >= 0 && nx < c && ny >= 0 && ny < r && !g[ny][nx].visited) {
+        neighbors.push([nx, ny, w, ow]);
+      }
+    }
+    if (neighbors.length) {
+      const [nx, ny, w, ow] = neighbors[Math.floor(Math.random() * neighbors.length)];
+      g[cy][cx].walls[w] = false;
+      g[ny][nx].walls[ow] = false;
+      g[ny][nx].visited = true;
+      stack.push([cx, cy]);
+      cx = nx; cy = ny;
+      visitedCount++;
+    } else {
+      [cx, cy] = stack.pop();
+    }
+  }
+  return g;
+}
+
+function init() {
+  cols = rows = parseInt(sizeSel.value, 10);
+  const maxPx = Math.min(window.innerWidth - 30, window.innerHeight - 260, 620);
+  cell = Math.max(10, Math.floor(maxPx / cols));
+  canvas.width = cols * cell;
+  canvas.height = rows * cell;
+
+  grid = generateMaze(cols, rows);
+  player = { x: 0, y: 0 };
+  goal = { x: cols - 1, y: rows - 1 };
+  moves = 0;
+  won = false;
+  movesEl.textContent = '0';
+  document.getElementById('winOverlay').classList.remove('show');
+
+  clearInterval(timer);
+  startTime = Date.now();
+  timeEl.textContent = '0';
+  timer = setInterval(() => {
+    if (!won) timeEl.textContent = Math.floor((Date.now() - startTime) / 1000);
+  }, 250);
+
+  draw();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // 출구 칸 표시
+  ctx.fillStyle = 'rgba(6, 214, 160, .25)';
+  ctx.fillRect(goal.x * cell, goal.y * cell, cell, cell);
+
+  // 벽 그리기
+  ctx.strokeStyle = '#5b6ea8';
+  ctx.lineWidth = Math.max(2, cell * 0.12);
+  ctx.lineCap = 'round';
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const px = x * cell, py = y * cell;
+      const w = grid[y][x].walls;
+      ctx.beginPath();
+      if (w[0]) { ctx.moveTo(px, py); ctx.lineTo(px + cell, py); }
+      if (w[1]) { ctx.moveTo(px + cell, py); ctx.lineTo(px + cell, py + cell); }
+      if (w[2]) { ctx.moveTo(px + cell, py + cell); ctx.lineTo(px, py + cell); }
+      if (w[3]) { ctx.moveTo(px, py + cell); ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+  }
+
+  // 출구 깃발
+  ctx.font = `${cell * 0.7}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🏁', goal.x * cell + cell / 2, goal.y * cell + cell / 2);
+
+  // 플레이어
+  ctx.fillStyle = '#4cc9f0';
+  ctx.beginPath();
+  ctx.arc(player.x * cell + cell / 2, player.y * cell + cell / 2, cell * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function move(dir) {
+  if (won) return;
+  const w = grid[player.y][player.x].walls;
+  // dir: 0=위, 1=오른쪽, 2=아래, 3=왼쪽
+  const delta = [[0,-1],[1,0],[0,1],[-1,0]];
+  if (w[dir]) return; // 벽에 막힘
+  player.x += delta[dir][0];
+  player.y += delta[dir][1];
+  moves++;
+  movesEl.textContent = moves;
+  draw();
+
+  if (player.x === goal.x && player.y === goal.y) {
+    won = true;
+    clearInterval(timer);
+    const t = Math.floor((Date.now() - startTime) / 1000);
+    document.getElementById('winText').textContent = `${moves}번 이동 · ${t}초 만에 탈출!`;
+    document.getElementById('winOverlay').classList.add('show');
+  }
+}
+
+// 키보드
+document.addEventListener('keydown', (e) => {
+  const map = {
+    ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3,
+    w: 0, d: 1, s: 2, a: 3, W: 0, D: 1, S: 2, A: 3
+  };
+  if (e.key in map) { e.preventDefault(); move(map[e.key]); }
+});
+
+// 터치 스와이프
+let touchStart = null;
+canvas.addEventListener('touchstart', (e) => {
+  const t = e.touches[0];
+  touchStart = { x: t.clientX, y: t.clientY };
+}, { passive: true });
+canvas.addEventListener('touchend', (e) => {
+  if (!touchStart) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) { touchStart = null; return; }
+  if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 1 : 3);
+  else move(dy > 0 ? 2 : 0);
+  touchStart = null;
+}, { passive: true });
+
+document.getElementById('newGame').addEventListener('click', init);
+document.getElementById('winBtn').addEventListener('click', init);
+sizeSel.addEventListener('change', init);
+window.addEventListener('resize', () => { if (grid) init(); });
+
+init();
+</script>
+</body>
+</html>
